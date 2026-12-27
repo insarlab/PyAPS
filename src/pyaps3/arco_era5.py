@@ -9,18 +9,44 @@ Provides direct, anonymous, credential-free access to 0.25 deg, 1-hourly,
 37-pressure-level ERA5 / ERA5T data hosted on Google Cloud Storage:
     gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3
 
-No ECMWF CDS API account, ~/.cdsapirc file, or queue wait is required.
-Optional dependencies: ``xarray``, ``zarr<3``, ``gcsfs``, ``netCDF4``.
+Note: the ``-v3`` suffix in the bucket path is Google's ARCO-ERA5 dataset
+revision 3 (stored in Zarr v2 format).
+
+No ECMWF CDS API account, ``~/.cdsapirc`` file, or queue wait is required.
+Install optional dependencies via ``pip install "pyaps3[arco]"``
+(``xarray``, ``zarr>=2.16``, ``gcsfs``, ``netCDF4``).
 """
 from __future__ import annotations
 
 import math
 import os
+import tempfile
+from urllib.parse import urlparse
 import numpy as np
 import pyaps3 as pa
 
 
 ARCO_ERA5_URI = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
+_ALLOWED_URI_SCHEMES = ("gs",)
+_ALLOWED_URI_BUCKETS = ("gcp-public-data-arco-era5",)
+
+
+def _validate_arco_uri(uri: str) -> str:
+    """Restrict remote Zarr URI to the trusted public ARCO-ERA5 GCS bucket."""
+    parsed = urlparse(uri)
+    if (
+        parsed.scheme not in _ALLOWED_URI_SCHEMES
+        or parsed.netloc not in _ALLOWED_URI_BUCKETS
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(
+            "ARCO-ERA5 URI must be an anonymous 'gs://gcp-public-data-arco-era5/...' path "
+            "without credentials or query parameters."
+        )
+    return uri
 
 
 def _subset_lat_lon(ds, snwe):
@@ -36,6 +62,10 @@ def _subset_lat_lon(ds, snwe):
     else:
         ds = ds.sel(latitude=slice(s, n))
 
+    # Preserve full global longitude grid when span covers >= 360 degrees
+    if (e - w) >= 360.0:
+        return ds
+
     w360 = w % 360.0
     e360 = e % 360.0
     if w360 <= e360:
@@ -47,7 +77,7 @@ def _subset_lat_lon(ds, snwe):
     return ds
 
 
-def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, uri=ARCO_ERA5_URI):
+def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, humidity="Q", uri=ARCO_ERA5_URI):
     """Download regional ERA5 pressure-level NetCDF slices from Google Research ARCO-ERA5.
 
     Drop-in credential-free replacement for ``ECMWFdload(..., model='ERA5')``.
@@ -57,14 +87,21 @@ def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, uri=ARCO_ERA5_URI):
         hr (str): UTC hour in ``HH`` format (e.g. ``'14'`` or ``'18'``).
         filedir (str): output directory for cached regional NetCDF files.
         snwe (tuple[float, float, float, float], optional): ``(S, N, W, E)`` bounding box in deg.
-        flist (list[str], optional): explicit list of output filenames.
-        uri (str): GCS Zarr store URI.
+        flist (list[str], optional): explicit list of unique output filenames.
+        humidity (str): humidity variable mode, ``'Q'`` (specific humidity, default) or ``'R'``
+            (relative humidity, if present in the store).
+        uri (str): trusted GCS Zarr store URI under ``gs://gcp-public-data-arco-era5/``.
 
     Returns:
         list[str]: paths to downloaded/cached regional NetCDF files.
     """
     import xarray as xr
 
+    humidity = humidity.upper()
+    if humidity not in ("Q", "R"):
+        raise ValueError(f"Unknown humidity field for ARCO-ERA5: {humidity!r}; expected 'Q' or 'R'.")
+
+    safe_uri = _validate_arco_uri(uri)
     os.makedirs(filedir, exist_ok=True)
     if snwe is not None:
         s, n, w, e = snwe
@@ -77,23 +114,44 @@ def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, uri=ARCO_ERA5_URI):
         for day in bdate:
             fname = fbase + (pa.utils.snwe2str(snwe) if snwe is not None else "") + f"_{day}_{hr_str}.nc"
             flist.append(fname)
+    else:
+        if len(flist) != len(bdate):
+            raise ValueError(f"Length of flist ({len(flist)}) must match bdate ({len(bdate)}).")
+        norm_paths = [os.path.abspath(p) for p in flist]
+        if len(set(norm_paths)) != len(norm_paths):
+            raise ValueError("Duplicate output paths detected in flist; each date requires a distinct file.")
 
     missing = [(i, day, flist[i]) for i, day in enumerate(bdate) if not os.path.isfile(flist[i])]
     if not missing:
         return flist
 
-    vars_req = ["geopotential", "temperature", "specific_humidity"]
-    print(f"INFO: Opening Google Research ARCO-ERA5 Zarr store (anonymous GCS, no credentials): {uri}")
-    ds = xr.open_zarr(uri, chunks=None, storage_options={"token": "anon"})
-    ds_sub = _subset_lat_lon(ds[vars_req], snwe)
+    humid_var = "specific_humidity" if humidity == "Q" else "relative_humidity"
+    vars_req = ["geopotential", "temperature", humid_var]
+    print("INFO: Opening Google Research ARCO-ERA5 Zarr store (anonymous GCS, no credentials).")
 
-    for i, day, fname in missing:
-        t_iso = f"{day[0:4]}-{day[4:6]}-{day[6:8]}T{hr_str}:00:00"
-        print(f"Downloading {i+1} of {len(bdate)} from ARCO-ERA5: {fname} ({t_iso} UTC)")
-        sub_t = ds_sub.sel(time=np.datetime64(t_iso)).load()
-        tmp_nc = fname + ".part"
-        sub_t.to_netcdf(tmp_nc)
-        os.replace(tmp_nc, fname)
+    with xr.open_zarr(safe_uri, chunks=None, storage_options={"token": "anon"}) as ds:
+        if humid_var not in ds.data_vars:
+            raise ValueError(
+                f"Variable {humid_var!r} is not present in the ARCO-ERA5 store; use humidity='Q'."
+            )
+        ds_sub = _subset_lat_lon(ds[vars_req], snwe)
+
+        for i, day, fname in missing:
+            t_iso = f"{day[0:4]}-{day[4:6]}-{day[6:8]}T{hr_str}:00:00"
+            print(f"Downloading {i+1} of {len(bdate)} from ARCO-ERA5: {fname} ({t_iso} UTC)")
+            sub_t = ds_sub.sel(time=np.datetime64(t_iso)).load()
+
+            out_dir = os.path.dirname(os.path.abspath(fname))
+            os.makedirs(out_dir, exist_ok=True)
+            fd, tmp_nc = tempfile.mkstemp(prefix=".arco_", suffix=".nc.part", dir=out_dir)
+            os.close(fd)
+            try:
+                sub_t.to_netcdf(tmp_nc)
+                os.replace(tmp_nc, fname)
+            except Exception:
+                if os.path.exists(tmp_nc):
+                    os.unlink(tmp_nc)
+                raise
 
     return flist
 
@@ -101,6 +159,11 @@ def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, uri=ARCO_ERA5_URI):
 def get_arco_era5(fname, minlat, maxlat, minlon, maxlon, cdic, humidity="Q", verbose=False):
     """Read an ARCO-ERA5 regional NetCDF file into PyAPS3's 3D ``(nlvls, nlat, nlon)`` format."""
     import xarray as xr
+    from pyaps3 import era
+
+    humidity = humidity.upper()
+    if humidity not in ("Q", "R"):
+        raise ValueError(f"Unknown humidity field in get_arco_era5: {humidity!r}; expected 'Q' or 'R'.")
 
     if verbose:
         print(f"PROGRESS: READING ARCO-ERA5 NETCDF FILE {fname}")
@@ -141,10 +204,22 @@ def get_arco_era5(fname, minlat, maxlat, minlon, maxlon, cdic, humidity="Q", ver
 
         gph = _extract_3d("geopotential") / cdic["g"]
         tmp = _extract_3d("temperature")
-        q = _extract_3d("specific_humidity")
 
-        alpha = cdic["Rv"] / cdic["Rd"]
-        vpr = q * lvls_pa[:, None, None] * alpha / (1.0 + (alpha - 1.0) * q)
+        if humidity == "Q":
+            if "specific_humidity" not in ds:
+                raise KeyError("Dataset does not contain 'specific_humidity' for humidity='Q'.")
+            q = _extract_3d("specific_humidity")
+            alpha = cdic["Rv"] / cdic["Rd"]
+            vpr = q * lvls_pa[:, None, None] * alpha / (1.0 + (alpha - 1.0) * q)
+        else:
+            if "relative_humidity" not in ds:
+                raise KeyError(
+                    "Dataset does not contain 'relative_humidity' for humidity='R'. "
+                    "Re-download with humidity='R' or pass humidity='Q'."
+                )
+            rh = _extract_3d("relative_humidity") / 100.0
+            esat = era.cc_era(tmp.ravel(), cdic).reshape(tmp.shape)
+            vpr = rh * esat
 
         if verbose:
             print(f"Grid size: ({len(lvls_pa)}, {lat2d.shape[0]}, {lat2d.shape[1]})")
