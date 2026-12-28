@@ -49,7 +49,7 @@ class PyAPS:
         if grib in ['ERA5','ERAINT','HRES']:
             from pyaps3 import era
         elif grib in ['ERA5_ARCO','ARCO_ERA5','ARCO']:
-            from pyaps3 import arco_era5  # noqa: F401
+            pass
         elif grib == 'NARR':
             from pyaps3 import narr
         elif grib == 'MERRA':

@@ -90,35 +90,12 @@ def _is_valid_cache_hit(fname: str, expected_uri: str, expected_humid_var: str) 
 
 
 def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, humidity="Q", uri=ARCO_ERA5_URI):
-    """
-    Download regional ERA5 pressure-level NetCDF slices from Google Research ARCO-ERA5.
-
-    Drop-in credential-free replacement for ``ECMWFdload(..., model='ERA5')``.
-
-    Parameters
-    ----------
-    bdate : list of str
-        List of dates in ``YYYYMMDD`` format.
-    hr : str
-        UTC hour in ``HH`` format (e.g. ``'14'`` or ``'18'``).
-    filedir : str
-        Output directory for cached regional NetCDF files.
-    snwe : tuple of float, optional
-        ``(S, N, W, E)`` bounding box in degrees.
-    flist : list of str, optional
-        Explicit list of unique output filenames.
-    humidity : str, optional
-        Humidity variable mode, ``'Q'`` (specific humidity, default) or ``'R'``
-        (relative humidity, if present in the store).
-    uri : str, optional
-        Trusted GCS Zarr store URI under ``gs://gcp-public-data-arco-era5/``.
-
-    Returns
-    -------
-    flist : list of str
-        Paths to downloaded/cached regional NetCDF files.
-
-    """
+    """Download regional ERA5 pressure-level NetCDF slices from Google Research ARCO-ERA5."""
+    # Drop-in credential-free replacement for ECMWFdload(..., model='ERA5').
+    # Parameters: bdate (list[str] YYYYMMDD), hr (str HH), filedir (str),
+    #   snwe ((S, N, W, E) deg, optional), flist (list[str], optional),
+    #   humidity ('Q' or 'R'), uri (trusted gs://gcp-public-data-arco-era5/... URI).
+    # Returns: list[str] of downloaded/cached regional NetCDF file paths.
     import xarray as xr
 
     humidity = humidity.upper()
