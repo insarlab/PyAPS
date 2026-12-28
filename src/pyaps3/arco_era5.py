@@ -1,22 +1,15 @@
+
 ############################################################
 # Program is part of PyAPS                                 #
 # ARCO-ERA5 (Google Cloud Public Dataset) Backend          #
 # Author: Mohammad Mohseni Aref                            #
 ############################################################
-"""
-Google Research ARCO-ERA5 (GCS Zarr) downloader and reader for PyAPS3.
-
-Provides direct, anonymous, credential-free access to 0.25 deg, 1-hourly,
-37-pressure-level ERA5 / ERA5T data hosted on Google Cloud Storage:
-    gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3
-
-Note: the ``-v3`` suffix in the bucket path is Google's ARCO-ERA5 dataset
-revision 3 (stored in Zarr v2 format).
-
-No ECMWF CDS API account, ``~/.cdsapirc`` file, or queue wait is required.
-Install optional dependencies via ``pip install "pyaps3[arco]"``
-(``xarray``, ``zarr>=2.16``, ``gcsfs``, ``netCDF4``).
-"""
+"""Google Research ARCO-ERA5 (GCS Zarr) downloader and reader for PyAPS3."""
+# Provides anonymous, credential-free access to 0.25 deg, 1-hourly, 37-pressure-level
+# ERA5 / ERA5T data hosted on Google Cloud Storage:
+#   gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3
+# Note: "-v3" in the bucket path is Google's dataset revision 3 (Zarr v2 format).
+# Optional dependencies: pip install "pyaps3[arco]" (xarray, zarr>=2.16, gcsfs, netCDF4).
 from __future__ import annotations
 
 import hashlib

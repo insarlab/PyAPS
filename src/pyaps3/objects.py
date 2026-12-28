@@ -46,8 +46,10 @@ class PyAPS:
         #--------- Check files exist and we have what's needed for computation
         # check grib type and import module
         grib = grib.upper()
-        if grib in ['ERA5','ERAINT','HRES','ERA5_ARCO','ARCO_ERA5','ARCO']:
+        if grib in ['ERA5','ERAINT','HRES']:
             from pyaps3 import era
+        elif grib in ['ERA5_ARCO','ARCO_ERA5','ARCO']:
+            from pyaps3 import arco_era5  # noqa: F401
         elif grib == 'NARR':
             from pyaps3 import narr
         elif grib == 'MERRA':
