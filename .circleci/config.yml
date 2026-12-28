@@ -55,10 +55,11 @@ jobs:
             export PYTHONUNBUFFERED=1
             # install dependencies and source code
             source activate root
-            mamba install --verbose --yes "python=3.12" --file ${PYAPS_HOME}/requirements.txt --file ${PYAPS_HOME}/tests/requirements.txt
-            python -m pip install ${PYAPS_HOME}
+            mamba install --verbose --yes "python=3.12" "jasper>=4" --file ${PYAPS_HOME}/requirements.txt --file ${PYAPS_HOME}/tests/requirements.txt
+            python -m pip install --no-deps ${PYAPS_HOME}
 
       - run:
           name: Test the Installation
           command: |
+            export LD_LIBRARY_PATH="${CONDA_PREFIX}/lib:${LD_LIBRARY_PATH:-}"
             python ${PYAPS_HOME}/tests/test_calc.py
