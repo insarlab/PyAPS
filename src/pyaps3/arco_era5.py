@@ -3,7 +3,8 @@
 # ARCO-ERA5 (Google Cloud Public Dataset) Backend          #
 # Author: Mohammad Mohseni Aref                            #
 ############################################################
-"""Google Research ARCO-ERA5 (GCS Zarr) downloader and reader for PyAPS3.
+"""
+Google Research ARCO-ERA5 (GCS Zarr) downloader and reader for PyAPS3.
 
 Provides direct, anonymous, credential-free access to 0.25 deg, 1-hourly,
 37-pressure-level ERA5 / ERA5T data hosted on Google Cloud Storage:
@@ -18,6 +19,7 @@ Install optional dependencies via ``pip install "pyaps3[arco]"``
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import tempfile
@@ -29,6 +31,7 @@ import pyaps3 as pa
 ARCO_ERA5_URI = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
 _ALLOWED_URI_SCHEMES = ("gs",)
 _ALLOWED_URI_BUCKETS = ("gcp-public-data-arco-era5",)
+_GCS_ANON_STORAGE_OPTS = {"token": "anon"}  # nosec B105 (public anonymous GCS access)
 
 
 def _validate_arco_uri(uri: str) -> str:
@@ -77,23 +80,51 @@ def _subset_lat_lon(ds, snwe):
     return ds
 
 
+def _is_valid_cache_hit(fname: str, expected_uri: str, expected_humid_var: str) -> bool:
+    """Return True if ``fname`` exists and matches the requested ARCO URI and humidity variable."""
+    import xarray as xr
+
+    if not os.path.isfile(fname):
+        return False
+    try:
+        with xr.open_dataset(fname) as ds:
+            cached_uri = ds.attrs.get("arco_era5_uri")
+            if cached_uri is not None and cached_uri != expected_uri:
+                return False
+            return expected_humid_var in ds.data_vars
+    except Exception:
+        return False
+
+
 def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, humidity="Q", uri=ARCO_ERA5_URI):
-    """Download regional ERA5 pressure-level NetCDF slices from Google Research ARCO-ERA5.
+    """
+    Download regional ERA5 pressure-level NetCDF slices from Google Research ARCO-ERA5.
 
     Drop-in credential-free replacement for ``ECMWFdload(..., model='ERA5')``.
 
-    Args:
-        bdate (list[str]): list of dates in ``YYYYMMDD`` format.
-        hr (str): UTC hour in ``HH`` format (e.g. ``'14'`` or ``'18'``).
-        filedir (str): output directory for cached regional NetCDF files.
-        snwe (tuple[float, float, float, float], optional): ``(S, N, W, E)`` bounding box in deg.
-        flist (list[str], optional): explicit list of unique output filenames.
-        humidity (str): humidity variable mode, ``'Q'`` (specific humidity, default) or ``'R'``
-            (relative humidity, if present in the store).
-        uri (str): trusted GCS Zarr store URI under ``gs://gcp-public-data-arco-era5/``.
+    Parameters
+    ----------
+    bdate : list of str
+        List of dates in ``YYYYMMDD`` format.
+    hr : str
+        UTC hour in ``HH`` format (e.g. ``'14'`` or ``'18'``).
+    filedir : str
+        Output directory for cached regional NetCDF files.
+    snwe : tuple of float, optional
+        ``(S, N, W, E)`` bounding box in degrees.
+    flist : list of str, optional
+        Explicit list of unique output filenames.
+    humidity : str, optional
+        Humidity variable mode, ``'Q'`` (specific humidity, default) or ``'R'``
+        (relative humidity, if present in the store).
+    uri : str, optional
+        Trusted GCS Zarr store URI under ``gs://gcp-public-data-arco-era5/``.
 
-    Returns:
-        list[str]: paths to downloaded/cached regional NetCDF files.
+    Returns
+    -------
+    flist : list of str
+        Paths to downloaded/cached regional NetCDF files.
+
     """
     import xarray as xr
 
@@ -108,8 +139,12 @@ def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, humidity="Q", uri=ARCO_
         snwe = (int(math.floor(s)), int(math.ceil(n)), int(math.floor(w)), int(math.ceil(e)))
 
     hr_str = f"{int(str(hr)[:2]):02d}"
+    uri_suffix = ""
+    if safe_uri != ARCO_ERA5_URI:
+        uri_suffix = "_" + hashlib.sha256(safe_uri.encode("utf-8")).hexdigest()[:8]
+
     if not flist:
-        fbase = os.path.join(filedir, "ERA5_ARCO")
+        fbase = os.path.join(filedir, f"ERA5_ARCO{uri_suffix}")
         flist = []
         for day in bdate:
             fname = fbase + (pa.utils.snwe2str(snwe) if snwe is not None else "") + f"_{day}_{hr_str}.nc"
@@ -121,15 +156,19 @@ def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, humidity="Q", uri=ARCO_
         if len(set(norm_paths)) != len(norm_paths):
             raise ValueError("Duplicate output paths detected in flist; each date requires a distinct file.")
 
-    missing = [(i, day, flist[i]) for i, day in enumerate(bdate) if not os.path.isfile(flist[i])]
+    humid_var = "specific_humidity" if humidity == "Q" else "relative_humidity"
+    missing = [
+        (i, day, flist[i])
+        for i, day in enumerate(bdate)
+        if not _is_valid_cache_hit(flist[i], safe_uri, humid_var)
+    ]
     if not missing:
         return flist
 
-    humid_var = "specific_humidity" if humidity == "Q" else "relative_humidity"
     vars_req = ["geopotential", "temperature", humid_var]
     print("INFO: Opening Google Research ARCO-ERA5 Zarr store (anonymous GCS, no credentials).")
 
-    with xr.open_zarr(safe_uri, chunks=None, storage_options={"token": "anon"}) as ds:
+    with xr.open_zarr(safe_uri, chunks=None, storage_options=_GCS_ANON_STORAGE_OPTS) as ds:
         if humid_var not in ds.data_vars:
             raise ValueError(
                 f"Variable {humid_var!r} is not present in the ARCO-ERA5 store; use humidity='Q'."
@@ -140,6 +179,7 @@ def ARCOdload(bdate, hr, filedir, snwe=None, flist=None, humidity="Q", uri=ARCO_
             t_iso = f"{day[0:4]}-{day[4:6]}-{day[6:8]}T{hr_str}:00:00"
             print(f"Downloading {i+1} of {len(bdate)} from ARCO-ERA5: {fname} ({t_iso} UTC)")
             sub_t = ds_sub.sel(time=np.datetime64(t_iso)).load()
+            sub_t.attrs["arco_era5_uri"] = safe_uri
 
             out_dir = os.path.dirname(os.path.abspath(fname))
             os.makedirs(out_dir, exist_ok=True)
@@ -194,13 +234,21 @@ def get_arco_era5(fname, minlat, maxlat, minlon, maxlon, cdic, humidity="Q", ver
         lon_idx = lon_idx[lon_ord]
         lons_sub = lons_sub[lon_ord]
 
+        # Add periodic +180 deg wrap column when -180 deg is present so +180 deg pixels interpolate cleanly
+        wrap_180 = bool(len(lons_sub) > 0 and np.isclose(lons_sub[0], -180.0) and not np.isclose(lons_sub[-1], 180.0))
+        if wrap_180:
+            lons_sub = np.append(lons_sub, 180.0)
+
         lon2d, lat2d = np.meshgrid(lons_sub, lats_sub)
 
         def _extract_3d(var_name: str) -> np.ndarray:
             arr = np.asarray(ds[var_name].values, dtype=np.float64)
             if arr.ndim == 4:
                 arr = arr[0]
-            return arr[np.ix_(lev_ord, lat_idx, lon_idx)]
+            out = arr[np.ix_(lev_ord, lat_idx, lon_idx)]
+            if wrap_180:
+                out = np.concatenate([out, out[:, :, :1]], axis=2)
+            return out
 
         gph = _extract_3d("geopotential") / cdic["g"]
         tmp = _extract_3d("temperature")
