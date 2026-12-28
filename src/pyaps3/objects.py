@@ -48,6 +48,8 @@ class PyAPS:
         grib = grib.upper()
         if grib in ['ERA5','ERAINT','HRES']:
             from pyaps3 import era
+        elif grib in ['ERA5_ARCO','ARCO_ERA5','ARCO']:
+            pass
         elif grib == 'NARR':
             from pyaps3 import narr
         elif grib == 'MERRA':
@@ -98,7 +100,7 @@ class PyAPS:
         self.dict = processor.initconst()
 
         # Get some scales
-        if self.grib in ('ERA5','ERAINT','HRES'):
+        if self.grib in ('ERA5','ERAINT','HRES','ERA5_ARCO','ARCO_ERA5','ARCO'):
             self.hgtscale = ((self.dict['maxAlt'] - self.dict['minAlt']) / self.dict['nhgt']) / 0.703
             self.bufspc = 1.2
         elif self.grib in ('NARR'):
@@ -109,7 +111,7 @@ class PyAPS:
             self.bufspc = 1.0 
 
         # Problems in isce when lon and lat arrays have weird numbers
-        if self.grib in ('ERA5','ERAINT','HRES'):
+        if self.grib in ('ERA5','ERAINT','HRES','ERA5_ARCO','ARCO_ERA5','ARCO'):
             self.lon[self.lon > 180.] -= 360.
         else:
             self.lon[self.lon < 0.] += 360.0
@@ -125,6 +127,19 @@ class PyAPS:
         if self.grib in ('ERA'):
             assert False, 'Need to modify get_era to fit with the new standards'
             [lvls,latlist,lonlist,gph,tmp,vpr] = era.get_era(
+                self.gfile,
+                self.minlat,
+                self.maxlat,
+                self.minlon,
+                self.maxlon,
+                self.dict,
+                humidity=self.humidity,
+                verbose=verb,
+            )
+
+        elif self.grib in ('ERA5_ARCO','ARCO_ERA5','ARCO') or (self.grib == 'ERA5' and self.gfile.endswith('.nc')):
+            from pyaps3 import arco_era5
+            [lvls,latlist,lonlist,gph,tmp,vpr] = arco_era5.get_arco_era5(
                 self.gfile,
                 self.minlat,
                 self.maxlat,
@@ -289,7 +304,7 @@ class PyAPS:
             loni = self.lon[m,:]*self.mask[m,:]
 
             # Remove negative values
-            if self.grib in ('ERA5','ERAINT','HRES'):
+            if self.grib in ('ERA5','ERAINT','HRES','ERA5_ARCO','ARCO_ERA5','ARCO'):
                 loni[loni > 180.] -= 360.
             else:
                 loni[loni < 0.] += 360.

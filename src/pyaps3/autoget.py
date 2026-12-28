@@ -53,6 +53,10 @@ def ECMWFdload(bdate,hr,filedir,model='ERA5',datatype='fc',humidity='Q',snwe=Non
                   f'\n\tconvert to its bounding box in integer {snwe} and continue.')
 
     # Check data
+    if model in ('ERA5_ARCO', 'ARCO_ERA5', 'ARCO'):
+        from pyaps3.arco_era5 import ARCOdload
+        return ARCOdload(bdate, hr, filedir, snwe=snwe, flist=flist, humidity=humidity)
+
     assert model in ('ERA5', 'ERAINT', 'HRES'), f'Unknown model for ECMWF: {model}'
 
     # Infos for downloading

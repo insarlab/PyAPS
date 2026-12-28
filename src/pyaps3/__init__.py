@@ -22,8 +22,9 @@ except PackageNotFoundError:
 # top-level functions
 from pyaps3.objects import PyAPS
 from pyaps3.autoget import ECMWFdload, MERRAdload, NARRdload
+from pyaps3.arco_era5 import ARCOdload
 
-__all__ = ['__version__', 'PyAPS', 'ECMWFdload', 'MERRAdload', 'NARRdload']
+__all__ = ['__version__', 'PyAPS', 'ECMWFdload', 'ARCOdload', 'MERRAdload', 'NARRdload']
 
 ############################################################
 # Program is part of PyAPS                                 #

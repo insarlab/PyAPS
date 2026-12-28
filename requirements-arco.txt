@@ -1,0 +1,4 @@
+xarray
+zarr>=2.16,<3
+gcsfs
+netCDF4

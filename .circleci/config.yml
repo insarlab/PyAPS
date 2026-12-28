@@ -23,7 +23,7 @@ jobs:
     # The executor is the environment in which the steps below will be executed - below will use a python 3.9 container
     # Change the version below to your required version of python
     docker:
-      - image: ubuntu:bionic
+      - image: ubuntu:22.04
         environment:
           CONDA_PREFIX: /root/tools/miniforge
           PYAPS_HOME: /root/tools/PyAPS
@@ -55,10 +55,11 @@ jobs:
             export PYTHONUNBUFFERED=1
             # install dependencies and source code
             source activate root
-            mamba install --verbose --yes --file ${PYAPS_HOME}/requirements.txt --file ${PYAPS_HOME}/tests/requirements.txt
-            python -m pip install ${PYAPS_HOME}
+            mamba install --verbose --yes "python=3.12" "jasper>=4.2,<4.3" --file ${PYAPS_HOME}/requirements.txt --file ${PYAPS_HOME}/tests/requirements.txt
+            python -m pip install --no-deps ${PYAPS_HOME}
 
       - run:
           name: Test the Installation
           command: |
+            export LD_LIBRARY_PATH="${CONDA_PREFIX}/lib:${LD_LIBRARY_PATH:-}"
             python ${PYAPS_HOME}/tests/test_calc.py
