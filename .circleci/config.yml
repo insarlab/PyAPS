@@ -55,7 +55,7 @@ jobs:
             export PYTHONUNBUFFERED=1
             # install dependencies and source code
             source activate root
-            mamba install --verbose --yes "python=3.12" "jasper>=4.2" --file ${PYAPS_HOME}/requirements.txt --file ${PYAPS_HOME}/tests/requirements.txt
+            mamba install --verbose --yes "python=3.12" "jasper>=4.2,<4.3" --file ${PYAPS_HOME}/requirements.txt --file ${PYAPS_HOME}/tests/requirements.txt
             python -m pip install --no-deps ${PYAPS_HOME}
 
       - run:
